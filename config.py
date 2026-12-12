@@ -4,19 +4,19 @@ ACTIONS = ["NOOP", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "
 
 @dataclass
 class Config:
-    img_size: int = 64        # raise to 256 later
+    img_size: int = 64        
     latent_ch: int = 4
-    vae_down: int = 8         # spatial compression
+    vae_down: int = 8         
     patch: int = 2
     dim: int = 128
     depth: int = 4
     heads: int = 4
-    ctx_frames: int = 4       # how many previous frames the model sees
+    ctx_frames: int = 4       
     max_frames: int = 16
     num_actions: int = len(ACTIONS)
-    steps: int = 4            # inference denoising steps (2-4 after distillation)
-    ctx_noise: float = 0.1    # noise added to context frames to reduce drift
+    steps: int = 4            
+    ctx_noise: float = 0.1    
 
     @property
-    def lat(self):            # latent height/width
+    def lat(self):            
         return self.img_size // self.vae_down
