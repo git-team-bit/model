@@ -49,3 +49,35 @@ class ActionDiT(nn.Module):
         self.fn=nn.LayerNorm(D,elementwise_affine=False)
         self.final_mod = nn.Sequential(nn.SiLU(), nn.Linear(D, 2 * D))
         self.out = nn.Linear(D, p * p * C)
+
+    def forward(self,x,t,a):
+         """x: (B,T,C,H,W) noisy latents | t: (B,T) noise level in [0,1] | a: (B,T) action ids
+        returns predicted velocity (B,T,C,H,W). a[:, i] is the action that produced frame i."""
+        B,T,C,H,W=x.shape
+        p=self.cfg.patch
+        tok=self.patch(x.flatten(0,1)).flatten(2).transpose(1,2)
+        n=tok.shape[1]
+        tok=tok.view(B,T,n,-1)+self.pos_s+self.pos_t[:,;T]
+        c=self.t_mlp(t_embed(t))+self.act(a)
+        c=c.unsqueeze(2).expand(-1,-1,n,-1).reshape(B,T*n,-1)
+        h=tok.reshape(B,T*n,-1)
+
+        fid=torch.arange(T,device=x.device).repeat_interleave(n)
+        mask=fid[:,None]>=fid[None,:]
+
+        for vlk in self.blocks:
+            h=blk(h,c,mask)
+            sh,sc=self.final_mod(c).chunk(2,-1)
+            h=self.out(self.fn(h)*(1+sc)+sh)
+            hh,ww=H//p,w//p
+            h=h.view(B*T,hh,ww,p,p,C).permute(0,5,1,3,2,4)
+            return h.reshape(B,T,C,H,W)
+
+def diffusion_forcing_loss(model,z,a):
+     """z: clean latents (B,T,C,H,W), a: (B,T). Flow matching with an independent noise level per frame."""
+     B,T=z.shape[:2]
+     t=torch.rand(B,T,device=z.device)
+     eps=torch.randn_like(z)
+     tt=t.view(B,T,1,1,1)
+     x=(1-tt)*z*tt*eps
+     return F.mse_loss(model(x,t,a),aps-z)
