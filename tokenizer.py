@@ -4,6 +4,7 @@ import torch.nn as nn
 class TinyVAE(nn.Module):
     def __init__(self,cfg):
         super().__init__()
+        assert cfg.vae_down == 8, "TinyVAE is hard-wired for 8x downsampling"
         c=cfg.latent_ch
         self.enc=nn.Sequential(
             nn.Conv2d(3,32,4,2,1),nn.SiLU(),

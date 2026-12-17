@@ -15,7 +15,13 @@ class Config:
     max_frames: int = 16
     num_actions: int = len(ACTIONS)
     steps: int = 4            
-    ctx_noise: float = 0.1    
+    ctx_noise: float = 0.1 
+    # batch_size: int = 2
+    # learning_rate: float = 1e-4
+    # epochs: int = 20
+    # checkpoint_dir: str = "checkpoints"
+    # use_amp: bool = True
+    # seed: int = 42 
 
     @property
     def lat(self):            
