@@ -4,6 +4,16 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+try:
+    from .config import Config
+    from .dit import ActionDiT
+    from .tokenizer import TinyVAE
+except ImportError:
+    from config import Config
+    from dit import ActionDiT
+    from tokenizer import TinyVAE
+
+
 class WorldEngine:
     """Gym-style: reset(image) -> frame, step(action_id) -> frame. Frames are uint8 (H,W,3)."""
 
@@ -13,6 +23,17 @@ class WorldEngine:
             self.dit = torch.compile(self.dit, mode="reduce-overhead")
         self.lat = deque(maxlen=cfg.ctx_frames)
         self.act = deque(maxlen=cfg.ctx_frames)
+
+    @classmethod
+    def from_checkpoint(cls, ckpt_path: str, device: str | None = None):
+        dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        ckpt = torch.load(ckpt_path, map_location=dev, weights_only=True)
+        cfg = Config(**ckpt["config"])
+        vae = TinyVAE(cfg).to(dev)
+        dit = ActionDiT(cfg).to(dev)
+        vae.load_state_dict(ckpt["vae"])
+        dit.load_state_dict(ckpt["dit"])
+        return cls(vae, dit, cfg, dev)
 
     def _amp_ctx(self):
         if getattr(self.cfg, "use_amp", False) and str(self.dev).startswith("cuda"):
