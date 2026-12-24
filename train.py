@@ -149,10 +149,14 @@ def extract_frames_from_dir(frame_dir: Path, img_size: int) -> torch.Tensor:
 
 def _find_action_file(episode_path: Path) -> Path | None:
     if episode_path.is_file():
+        actions_sibling = episode_path.parent.parent / "actions"
         candidates = [
             episode_path.with_suffix(".json"),
             episode_path.with_suffix(".csv"),
             episode_path.with_suffix(".npy"),
+            actions_sibling / f"{episode_path.stem}.json",
+            actions_sibling / f"{episode_path.stem}.csv",
+            actions_sibling / f"{episode_path.stem}.npy",
             episode_path.parent / "actions.json",
             episode_path.parent / "actions.csv",
             episode_path.parent / "actions.npy",

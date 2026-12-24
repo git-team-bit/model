@@ -1,0 +1,24 @@
+# Python & Environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+.env
+
+# Checkpoints & Weights
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+
+# Large Video Datasets
+dataset/videos/*.mp4
+dataset/videos/*.avi
+dataset/videos/*.mov
+dataset/videos/*.mkv
+dataset/videos/*.webm
+
+# OS / Editor
+.DS_Store
+Thumbs.db

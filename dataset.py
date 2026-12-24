@@ -1,35 +1,26 @@
-
-import os
 import json
+import os
 import cv2
-import torch
 import numpy as np
-
+import torch
 from torch.utils.data import Dataset
+
+try:
+    from .config import ACTIONS
+except ImportError:
+    from config import ACTIONS
 
 
 class WorldForgeDataset(Dataset):
-
     """
     WorldForge Video Dataset
 
-    Loads:
-        - Warehouse videos
-        - Corresponding action annotations
-        - Consecutive video frames
-
-    Returns:
-        - Video frames
-        - Action IDs
+    Loads warehouse videos and paired JSON action annotations, returning:
+        - frames: FloatTensor (T, 3, H, W) normalized to [-1, 1]
+        - actions: LongTensor (T,) where actions[i] produced frames[i]
     """
 
-    ACTIONS = {
-        "NOOP": 0,
-        "MOVE_FORWARD": 1,
-        "TURN_LEFT": 2,
-        "TURN_RIGHT": 3,
-        "PICK_OBJECT": 4
-    }
+    ACTIONS = {name: idx for idx, name in enumerate(ACTIONS)}
 
     def __init__(
         self,
@@ -37,23 +28,19 @@ class WorldForgeDataset(Dataset):
         action_dir,
         image_size=64,
         sequence_length=5,
-        transform=None
+        transform=None,
     ):
-
         self.video_dir = video_dir
         self.action_dir = action_dir
         self.image_size = image_size
         self.sequence_length = sequence_length
         self.transform = transform
         self.samples = []
+        self.index = []
         self._load_dataset()
-
-    # ----------------------------------
-    # Load video and action files
-    # ----------------------------------
+        self._build_index()
 
     def _load_dataset(self):
-
         if not os.path.isdir(self.video_dir):
             raise FileNotFoundError(
                 f"Video directory not found: {self.video_dir}"
@@ -64,10 +51,9 @@ class WorldForgeDataset(Dataset):
                 f"Action directory not found: {self.action_dir}"
             )
 
-        video_extensions = (".mp4", ".avi", ".mov", ".mkv")
+        video_extensions = (".mp4", ".avi", ".mov", ".mkv", ".webm")
 
         for filename in sorted(os.listdir(self.video_dir)):
-
             if not filename.lower().endswith(video_extensions):
                 continue
 
@@ -76,6 +62,7 @@ class WorldForgeDataset(Dataset):
             )
 
             action_filename = os.path.splitext(filename)[0] + ".json"
+            action_path = os.path.join(self.action_dir, action_filename)
 
             action_path = os.path.join(
                 self.action_dir, action_filename
@@ -93,8 +80,8 @@ class WorldForgeDataset(Dataset):
                     f"Actions must be a list: {action_path}"
                 )
 
+            action_map = {}
             for action in actions:
-
                 frame_id = action.get("frame")
                 action_name = action.get("action")
 
@@ -108,9 +95,11 @@ class WorldForgeDataset(Dataset):
                         f"Unknown action: {action_name}"
                     )
 
+                action_map[frame_id] = self.ACTIONS[action_name]
+
             self.samples.append({
                 "video": video_path,
-                "actions": actions
+                "action_map": action_map,
             })
 
         if not self.samples:
@@ -118,46 +107,27 @@ class WorldForgeDataset(Dataset):
                 "No valid video-action pairs found."
             )
 
-    # ----------------------------------
-    # Extract video frames
-    # ----------------------------------
-
     def _read_frames(self, video_path, start_frame):
-
         cap = cv2.VideoCapture(video_path)
-
         if not cap.isOpened():
-            raise RuntimeError(
-                f"Cannot open video: {video_path}"
-            )
+            raise RuntimeError(f"Cannot open video: {video_path}")
 
         frames = []
-
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
 
         for _ in range(self.sequence_length):
-
             ret, frame = cap.read()
-
             if not ret:
                 break
 
-            frame = cv2.cvtColor(
-                frame, cv2.COLOR_BGR2RGB
-            )
-            frame = cv2.resize(
-                frame,
-                (self.image_size, self.image_size)
-            )
-            frame = frame.astype(np.float32) / 255.0
+            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            frame = cv2.resize(frame, (self.image_size, self.image_size))
+            frame = frame.astype(np.float32) / 127.5 - 1.0
 
-            frame = torch.from_numpy(
-                frame.transpose(2, 0, 1).copy()
-            )
+            tensor = torch.from_numpy(frame.transpose(2, 0, 1).copy())
             if self.transform:
-                frame = self.transform(frame)
-
-            frames.append(frame)
+                tensor = self.transform(tensor)
+            frames.append(tensor)
 
         cap.release()
 
@@ -169,16 +139,9 @@ class WorldForgeDataset(Dataset):
 
         return torch.stack(frames)
 
-    # ----------------------------------
-    # Build sequence samples
-    # ----------------------------------
-
     def _build_index(self):
-
         self.index = []
-
         for video_index, sample in enumerate(self.samples):
-
             cap = cv2.VideoCapture(sample["video"])
 
             frame_count = int(
@@ -213,12 +176,7 @@ class WorldForgeDataset(Dataset):
     # ----------------------------------
 
     def __len__(self):
-
         return len(self.index)
-
-    # ----------------------------------
-    # Get one training sample
-    # ----------------------------------
 
     def __getitem__(self, idx):
 
@@ -243,5 +201,5 @@ class WorldForgeDataset(Dataset):
         )
         return {
             "frames": frames,
-            "actions": actions
+            "actions": torch.tensor(actions, dtype=torch.long),
         }
