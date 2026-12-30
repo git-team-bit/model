@@ -42,6 +42,9 @@ f = eng.reset(np.random.randint(0, 255, (256, 256, 3), dtype=np.uint8))
 print("reset frame:", f.shape)
 for name in ["MOVE_FORWARD", "TURN_LEFT", "PICK_OBJECT"]:
     f = eng.step(ACTIONS.index(name)); print(name, f.shape, f.dtype)
+s2 = eng.new_session()
+s2.reset(f)
+assert s2.step("MOVE_FORWARD").shape == f.shape
 
 for _ in range(3): eng.step(1)
 if dev == "cuda": torch.cuda.synchronize()
