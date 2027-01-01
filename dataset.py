@@ -1,16 +1,18 @@
+import argparse
 import csv
 import json
 from pathlib import Path
 import random
 import numpy as np
 import torch
-import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 try:
     from .config import ACTIONS, resolve_action
+    from .tokenizer import preprocess_frames
 except ImportError:
     from config import ACTIONS, resolve_action
+    from tokenizer import preprocess_frames
 
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -78,14 +80,6 @@ def load_actions(action_path: Path, num_frames: int) -> torch.Tensor:
     return _align_sequence([action_to_id(a) for a in raw_actions], num_frames)
 
 
-def _preprocess_frames(frames_rgb: list[np.ndarray], img_size: int) -> torch.Tensor:
-    arr = np.stack([np.ascontiguousarray(f[..., :3]) for f in frames_rgb], axis=0)
-    x = torch.from_numpy(arr).permute(0, 3, 1, 2).float() / 127.5 - 1.0
-    if x.shape[-2:] != (img_size, img_size):
-        x = F.interpolate(x, size=(img_size, img_size), mode="bilinear", align_corners=False)
-    return x
-
-
 def extract_frames_from_video(video_path: Path, img_size: int) -> torch.Tensor:
     """Extract all RGB frames from a video file as (N, 3, img_size, img_size) in [-1, 1]."""
     try:
@@ -106,22 +100,19 @@ def extract_frames_from_video(video_path: Path, img_size: int) -> torch.Tensor:
         cap.release()
         if not frames:
             raise RuntimeError(f"No frames extracted from video: {video_path}")
-        return _preprocess_frames(frames, img_size)
+        return preprocess_frames(frames, img_size)
 
     try:
         from torchvision.io import read_video
     except ImportError as exc:
         raise ImportError(
-            "Install `opencv-python` or `torchvision` to extract frames from video files."
+            "Install `opencv-python-headless` or `torchvision` to extract frames from video files."
         ) from exc
 
     video, _, _ = read_video(str(video_path), pts_unit="sec")
     if video.numel() == 0:
         raise RuntimeError(f"No frames extracted from video: {video_path}")
-    x = video.permute(0, 3, 1, 2).float() / 127.5 - 1.0
-    if x.shape[-2:] != (img_size, img_size):
-        x = F.interpolate(x, size=(img_size, img_size), mode="bilinear", align_corners=False)
-    return x
+    return preprocess_frames(video.permute(0, 3, 1, 2), img_size)
 
 
 def extract_frames_from_dir(frame_dir: Path, img_size: int) -> torch.Tensor:
@@ -135,7 +126,7 @@ def extract_frames_from_dir(frame_dir: Path, img_size: int) -> torch.Tensor:
     if not image_paths:
         raise RuntimeError(f"No image frames found in {frame_dir}")
     frames = [np.array(Image.open(p).convert("RGB")) for p in image_paths]
-    return _preprocess_frames(frames, img_size)
+    return preprocess_frames(frames, img_size)
 
 
 def _find_action_file(episode_path: Path) -> Path | None:
@@ -322,3 +313,46 @@ class SyntheticWarehouseDataset(Dataset):
 
     def __getitem__(self, idx):
         return self.samples[idx]
+
+
+def export_synthetic_episodes(out_dir: str = "dataset", num_episodes: int = 8, img_size: int = 64, seq_len: int = 8):
+    """Write sample synthetic episodes as videos/*.mp4 + actions/*.json for pipeline testing."""
+    import cv2
+
+    root = Path(out_dir)
+    v_dir, a_dir = root / "videos", root / "actions"
+    v_dir.mkdir(parents=True, exist_ok=True)
+    a_dir.mkdir(parents=True, exist_ok=True)
+
+    ds = SyntheticWarehouseDataset(num_episodes, img_size, seq_len)
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    for idx, (frames, acts) in enumerate(ds):
+        v_path = v_dir / f"warehouse_{idx:03d}.mp4"
+        a_path = a_dir / f"warehouse_{idx:03d}.json"
+        writer = cv2.VideoWriter(str(v_path), fourcc, 8.0, (img_size, img_size))
+        for f in frames:
+            rgb = ((f.permute(1, 2, 0).numpy() + 1.0) * 127.5).clip(0, 255).astype(np.uint8)
+            writer.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        writer.release()
+        records = [{"frame": i, "action": ACTIONS[int(a)]} for i, a in enumerate(acts)]
+        a_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    print(f"Exported {num_episodes} episodes to {v_dir} and {a_dir}")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description="Validate or export WorldForge warehouse datasets")
+    p.add_argument("--data-dir", type=str, default="dataset")
+    p.add_argument("--img-size", type=int, default=64)
+    p.add_argument("--seq-len", type=int, default=8)
+    p.add_argument("--export-synthetic", type=int, default=0, help="Export N synthetic mp4+json episodes")
+    args = p.parse_args()
+
+    if args.export_synthetic > 0:
+        export_synthetic_episodes(args.data_dir, args.export_synthetic, args.img_size, args.seq_len)
+
+    ds = WarehouseVideoDataset(args.data_dir, args.img_size, args.seq_len)
+    counts = {name: 0 for name in ACTIONS}
+    for _, acts in ds:
+        for a in acts.tolist():
+            counts[ACTIONS[a]] += 1
+    print(f"Validated {len(ds)} clips in '{args.data_dir}' | frame shape={tuple(ds[0][0].shape)} | actions={counts}")

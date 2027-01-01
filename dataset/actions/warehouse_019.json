@@ -1,0 +1,34 @@
+[
+  {
+    "frame": 0,
+    "action": "NOOP"
+  },
+  {
+    "frame": 1,
+    "action": "MOVE_BACKWARD"
+  },
+  {
+    "frame": 2,
+    "action": "MOVE_FORWARD"
+  },
+  {
+    "frame": 3,
+    "action": "MOVE_FORWARD"
+  },
+  {
+    "frame": 4,
+    "action": "TURN_LEFT"
+  },
+  {
+    "frame": 5,
+    "action": "NOOP"
+  },
+  {
+    "frame": 6,
+    "action": "TURN_LEFT"
+  },
+  {
+    "frame": 7,
+    "action": "PICK_OBJECT"
+  }
+]

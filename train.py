@@ -11,12 +11,12 @@ from torch.utils.data import DataLoader
 try:
     from .config import ACTIONS, Config
     from .dataset import SyntheticWarehouseDataset, WarehouseVideoDataset
-    from .dit import ActionDiT, diffusion_forcing_loss
+    from .dit import ActionDiT, diffusion_forcing_loss, rollout_consistency_loss
     from .tokenizer import TinyVAE
 except ImportError:
     from config import ACTIONS, Config
     from dataset import SyntheticWarehouseDataset, WarehouseVideoDataset
-    from dit import ActionDiT, diffusion_forcing_loss
+    from dit import ActionDiT, diffusion_forcing_loss, rollout_consistency_loss
     from tokenizer import TinyVAE
 
 
@@ -114,6 +114,15 @@ def train_dit(
             amp_ctx = torch.amp.autocast(device_type="cuda", dtype=amp_dtype) if use_amp else nullcontext()
             with amp_ctx:
                 loss = diffusion_forcing_loss(dit, latents, actions)
+                if getattr(cfg, "rollout_weight", 0.0) > 0:
+                    loss = loss + cfg.rollout_weight * rollout_consistency_loss(
+                        dit,
+                        latents,
+                        actions,
+                        ctx_frames=cfg.ctx_frames,
+                        steps=min(2, cfg.steps),
+                        ctx_noise=cfg.ctx_noise,
+                    )
 
             if scaler is not None:
                 scaler.scale(loss).backward()
@@ -159,18 +168,30 @@ def parse_args():
 
 def main():
     args = parse_args()
-    cfg = Config(
-        img_size=args.img_size,
-        seq_len=args.seq_len,
-        batch_size=args.batch_size,
-        epochs=args.epochs,
-        vae_epochs=0 if args.freeze_vae else args.vae_epochs,
-        learning_rate=args.lr,
-        data_dir=args.data_dir,
-        checkpoint_dir=args.checkpoint_dir,
-    )
-    set_seed(cfg.seed)
+    ckpt = None
     device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    if args.resume:
+        ckpt = torch.load(args.resume, map_location=device, weights_only=True)
+        cfg = Config.from_dict(ckpt.get("config"))
+        cfg.epochs = args.epochs
+        cfg.batch_size = args.batch_size
+        cfg.learning_rate = args.lr
+        cfg.data_dir = args.data_dir
+        cfg.checkpoint_dir = args.checkpoint_dir
+        cfg.vae_epochs = 0 if args.freeze_vae else args.vae_epochs
+    else:
+        cfg = Config(
+            img_size=args.img_size,
+            seq_len=args.seq_len,
+            batch_size=args.batch_size,
+            epochs=args.epochs,
+            vae_epochs=0 if args.freeze_vae else args.vae_epochs,
+            learning_rate=args.lr,
+            data_dir=args.data_dir,
+            checkpoint_dir=args.checkpoint_dir,
+        )
+    set_seed(cfg.seed)
     print(f"Training on {device} | img_size={cfg.img_size} | seq_len={cfg.seq_len} | actions={ACTIONS}")
 
     if args.synthetic:
@@ -192,8 +213,7 @@ def main():
     opt = torch.optim.AdamW(dit.parameters(), lr=cfg.learning_rate, weight_decay=1e-2)
     start_epoch = 1
 
-    if args.resume:
-        ckpt = torch.load(args.resume, map_location=device, weights_only=True)
+    if ckpt is not None:
         vae.load_state_dict(ckpt["vae"])
         dit.load_state_dict(ckpt["dit"])
         opt.load_state_dict(ckpt["optimizer"])

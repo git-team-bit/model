@@ -7,11 +7,15 @@ try:                                   # works with `python -m worldforge_ai.smo
     from .tokenizer import TinyVAE
     from .dit import ActionDiT, diffusion_forcing_loss
     from .engine import WorldEngine
+    from .evaluate import check_action_sensitivity, evaluate_long_run_consistency
+    from .distill import consistency_distillation_loss
 except ImportError:                    # ...and with `python smoke_test.py`
     from config import Config, ACTIONS
     from tokenizer import TinyVAE
     from dit import ActionDiT, diffusion_forcing_loss
     from engine import WorldEngine
+    from evaluate import check_action_sensitivity, evaluate_long_run_consistency
+    from distill import consistency_distillation_loss
 
 cfg = Config()
 dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -38,13 +42,34 @@ for i in range(60):
 print(f"overfit check: {first:.3f} -> {l.item():.3f}")
 
 eng = WorldEngine(vae, dit, cfg, dev)
-f = eng.reset(np.random.randint(0, 255, (256, 256, 3), dtype=np.uint8))
+f = eng.reset(np.random.randint(0, 255, (180, 320, 3), dtype=np.uint8))  # 16:9 aspect-ratio test
+assert Config.from_dict({"img_size": cfg.img_size, "legacy_unused_key": 99}).img_size == cfg.img_size
 print("reset frame:", f.shape)
 for name in ["MOVE_FORWARD", "TURN_LEFT", "PICK_OBJECT"]:
     f = eng.step(ACTIONS.index(name)); print(name, f.shape, f.dtype)
 s2 = eng.new_session()
 s2.reset(f)
-assert s2.step("MOVE_FORWARD").shape == f.shape
+assert s2.step("MOVE_FORWARD").shape == (cfg.display_size, cfg.display_size, 3)
+assert s2.step([0.6, -0.4, 0.0]).shape == f.shape
+assert s2.step({"vx": 0.5, "yaw": 0.2, "pick": 0}).shape == f.shape
+s2.push_action("TURN_LEFT")
+streamed = list(s2.stream(fps=60, max_frames=3))
+assert len(streamed) == 3 and streamed[0].shape == f.shape
+s2.stop_stream()
+assert list(s2.stream(fps=60, max_frames=3)) == []
+s2.reset(f)
+for act in ["MOVE_FORWARD", "TURN_LEFT", "TURN_RIGHT", "PICK_OBJECT"]:
+    s2.push_action(act)
+assert len(s2._action_queue) == 2
+
+# Action-response, consistency distillation & long-run (> max_frames) checks
+cd_loss = consistency_distillation_loss(dit, dit, dit, z, a, cfg, teacher_steps=8, substeps=1)
+assert torch.isfinite(cd_loss)
+diffs = check_action_sensitivity(s2, f, strict=True)
+consistency = evaluate_long_run_consistency(s2, f, steps=cfg.max_frames + 8)
+print("distill loss ok:", round(cd_loss.item(), 4))
+print("action sensitivity ok:", {k: round(v, 4) for k, v in diffs.items()})
+print("long-run consistency ok:", consistency)
 
 for _ in range(3): eng.step(1)
 if dev == "cuda": torch.cuda.synchronize()
